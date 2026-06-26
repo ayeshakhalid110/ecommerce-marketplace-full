@@ -1,0 +1,165 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  name      String?
+  password  String
+  role      UserRole @default(CUSTOMER)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  vendor Vendor?
+  orders Order[]
+  cart   Cart?
+}
+
+enum UserRole {
+  CUSTOMER
+  VENDOR
+  ADMIN
+}
+
+model Vendor {
+  id          String   @id @default(cuid())
+  userId      String   @unique
+  user        User     @relation(fields: [userId], references: [id])
+  storeName   String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Stripe Connect (Express account) for receiving marketplace payouts
+  stripeAccountId          String?
+  stripeOnboardingComplete Boolean @default(false)
+
+  products   Product[]
+  analytics  VendorAnalytics[]
+  orderItems OrderItem[]
+  transfers  Transfer[]
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  vendorId    String
+  vendor      Vendor   @relation(fields: [vendorId], references: [id])
+  name        String
+  description String?
+  price       Float
+  inventory   Int      @default(0)
+  images      String   @default("")
+  category    String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // AI semantic search: OpenAI embedding vector stored as a float array
+  embedding Float[] @default([])
+
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@index([vendorId])
+  @@index([category])
+}
+
+model Cart {
+  id        String     @id @default(cuid())
+  userId    String     @unique
+  user      User       @relation(fields: [userId], references: [id])
+  items     CartItem[]
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+}
+
+model CartItem {
+  id        String   @id @default(cuid())
+  cartId    String
+  cart      Cart     @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  quantity  Int      @default(1)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([cartId, productId])
+}
+
+model Order {
+  id                      String      @id @default(cuid())
+  userId                  String
+  user                    User        @relation(fields: [userId], references: [id])
+  totalAmount             Float
+  platformFeeAmount       Float       @default(0)
+  status                  OrderStatus @default(PENDING)
+  stripeCheckoutSessionId String?     @unique
+  stripePaymentIntentId   String?
+  createdAt               DateTime    @default(now())
+  updatedAt               DateTime    @updatedAt
+  items                   OrderItem[]
+  transfers               Transfer[]
+
+  @@index([userId])
+  @@index([status])
+}
+
+enum OrderStatus {
+  PENDING
+  PAID
+  SHIPPED
+  DELIVERED
+  CANCELLED
+}
+
+model OrderItem {
+  id        String   @id @default(cuid())
+  orderId   String
+  order     Order    @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product  @relation(fields: [productId], references: [id])
+  vendorId  String
+  vendor    Vendor   @relation(fields: [vendorId], references: [id])
+  quantity  Int
+  price     Float
+  createdAt DateTime @default(now())
+
+  @@index([vendorId])
+  @@index([orderId])
+}
+
+// Stripe Connect transfers: money moved from the platform account to each
+// vendor's connected account after a (possibly multi-vendor) order is paid.
+model Transfer {
+  id               String   @id @default(cuid())
+  orderId          String
+  order            Order    @relation(fields: [orderId], references: [id])
+  vendorId         String
+  vendor           Vendor   @relation(fields: [vendorId], references: [id])
+  amount           Float
+  stripeTransferId String?
+  status           String   @default("PENDING")
+  createdAt        DateTime @default(now())
+
+  @@index([orderId])
+  @@index([vendorId])
+}
+
+model VendorAnalytics {
+  id           String   @id @default(cuid())
+  vendorId     String
+  vendor       Vendor   @relation(fields: [vendorId], references: [id])
+  date         DateTime @default(now())
+  totalRevenue Float    @default(0)
+  totalSales   Int      @default(0)
+  totalOrders  Int      @default(0)
+
+  @@index([vendorId])
+}
